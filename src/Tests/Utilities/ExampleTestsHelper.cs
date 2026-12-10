@@ -14,7 +14,7 @@ internal static class ExampleTestsHelper
         "ROSLYN_3_11",
 #endif
 #if ROSLYN_4
-            "ROSLYN_4",
+        "ROSLYN_4",
 #endif
 #if ROSLYN_4_0
         "ROSLYN_4_0",
@@ -28,6 +28,8 @@ internal static class ExampleTestsHelper
 
     public static IEnumerable<string> GetExamplesFiles(string path)
     {
+        if (string.IsNullOrEmpty(path))
+            return [];
         var examplesPath = Path.Combine(BaseDir?.FullName ?? "", path);
         if (!Directory.Exists(examplesPath))
             return [];

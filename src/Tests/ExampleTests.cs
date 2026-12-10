@@ -60,6 +60,22 @@ internal sealed class ExampleTests
         AsyncCompilationBuilderFactory builderFactory)
         => AssertCompiles(theoryData, builderFactory);
 
+    [Test]
+    [CombinedDataSources]
+    public Task ModernGeneratedCode(
+        [MethodDataSource(nameof(GetModernExamples))] CodeFileTheoryData theoryData,
+        [ClassDataSource<ModernCompilationBuilderFactory>(Shared = SharedType.PerTestSession)]
+        ModernCompilationBuilderFactory builderFactory)
+        => VerifyGeneratedCode(theoryData, builderFactory);
+
+    [Test]
+    [CombinedDataSources]
+    public Task ModernCodeCompilesProperly(
+    [MethodDataSource(nameof(GetModernExamples))] CodeFileTheoryData theoryData,
+    [ClassDataSource<ModernCompilationBuilderFactory>(Shared = SharedType.PerTestSession)]
+    ModernCompilationBuilderFactory builderFactory)
+        => AssertCompiles(theoryData, builderFactory);
+
     private static async Task VerifyGeneratedCode(
         CodeFileTheoryData theoryData, ExampleTestsHelper.CompilationBuilderFactory builderFactory)
     {
@@ -164,6 +180,14 @@ internal sealed class ExampleTests
             => ["Microsoft.Extensions.DependencyInjection.Abstractions"];
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance", "CA1812:Avoid uninstantiated internal classes",
+        Justification = "Instantiated in generated code.")]
+    internal sealed class ModernCompilationBuilderFactory : CompilationBuilderFactory<AutoConstructAttribute>
+    {
+        protected override ReferenceAssemblies BaseReferenceAssemblies => ReferenceAssemblies.Net.Net100;
+    }
+
     private static IEnumerable<Func<CodeFileTheoryData>> GetIoCExamples(string examples, string diagnosticExamples)
         => GetExamplesFiles(examples)
             .Select<string, Func<CodeFileTheoryData>>(example => () => new CodeFileTheoryData(example))
@@ -176,6 +200,9 @@ internal sealed class ExampleTests
 
     public static IEnumerable<Func<CodeFileTheoryData>> GetAsyncExamples()
         => GetIoCExamples("IoCAsyncExamples", "IoCAsyncDiagnosticExamples");
+
+    public static IEnumerable<Func<CodeFileTheoryData>> GetModernExamples()
+        => GetIoCExamples("IoCModernExamples", "");
 
     public static IEnumerable<Func<CodeFileTheoryData>> GetExamples()
     {

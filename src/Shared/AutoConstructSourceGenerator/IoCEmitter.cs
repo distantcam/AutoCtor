@@ -24,6 +24,8 @@ public partial class AutoConstructSourceGenerator
             public int Order { get; } = order;
             public RegistrationModel R { get; } = registration;
             public string Service { get; } = service.ToDisplayString(FullyQualifiedFormat);
+            // An interface with static abstract members can't be a type argument (CS8920).
+            public bool CanBeTypeArgument { get; } = !HasStaticAbstractMembers(service);
             public INamedTypeSymbol Implementation { get; } = implementation;
             public List<Node> Dependencies { get; } = [];
             public string Create { get; set; } = "";
@@ -92,6 +94,8 @@ public partial class AutoConstructSourceGenerator
                 var ordered = group.OrderBy(n => n.Order).ToList();
                 var last = ordered[ordered.Count - 1];
                 singles.Add((group.Key.Service, group.Key.Key ?? "null", $"{last.Name}()", last.Scoped));
+                if (!last.CanBeTypeArgument)
+                    continue;
                 collections.Add((
                     $"global::System.Collections.Generic.IEnumerable<{group.Key.Service}>",
                     group.Key.Key ?? "null",
@@ -102,7 +106,9 @@ public partial class AutoConstructSourceGenerator
             if (duck.Keyed)
             {
                 // KeyedService.AnyKey asks for every keyed registration of a service.
-                foreach (var group in nodes.Where(n => n.R.Key is not null).GroupBy(n => n.Service))
+                foreach (var group in nodes
+                    .Where(n => n.R.Key is not null && n.CanBeTypeArgument)
+                    .GroupBy(n => n.Service))
                 {
                     var ordered = group.OrderBy(n => n.Order).ToList();
                     collections.Add((
@@ -130,7 +136,7 @@ public partial class AutoConstructSourceGenerator
 
             using (source.StartPartialType(provider, [
                 .. baseTypes,
-                .. Resolvers(entries, false).Select(t => $"{provider.Name}.IResolver<{t}>")]))
+                .. Resolvers(entries, nodes, false).Select(t => $"{provider.Name}.IResolver<{t}>")]))
             {
                 if (duck.DI)
                     baseTypes.Add(DI + "IServiceScope");
@@ -140,12 +146,17 @@ public partial class AutoConstructSourceGenerator
                 source.AddGeneratedCodeAttribute();
                 using (source.StartType("public sealed class Scope", [
                     .. baseTypes,
-                    .. Resolvers(entries, true).Select(t => $"{provider.Name}.IResolver<{t}>")]))
+                    .. Resolvers(entries, nodes, true).Select(t => $"{provider.Name}.IResolver<{t}>")]))
                     EmitContainer(source, provider, nodes, entries, duck, inScope: true);
             }
 
             context.AddSource($"{provider.HintName}.ServiceProvider.g.cs", source);
         }
+
+        private static bool HasStaticAbstractMembers(ITypeSymbol type)
+            => type.TypeKind == TypeKind.Interface
+                && type.AllInterfaces.Add((INamedTypeSymbol)type)
+                    .Any(i => i.GetMembers().Any(m => m is { IsStatic: true, IsAbstract: true }));
 
         private static bool ReportDiagnostics(EmitterContext context, IEnumerable<ModelDiagnostic> diagnostics)
         {
@@ -159,9 +170,14 @@ public partial class AutoConstructSourceGenerator
         }
 
         // The first registration of each unkeyed type wins, the same as in Resolve.
+        // Types that can't be type arguments get no IResolver<T>; GetService(Type) still finds them.
         private static IEnumerable<string> Resolvers(
-            List<(string Type, string Key, string Value, bool Scoped)> entries, bool inScope)
-            => entries.Where(e => e.Key == "null" && (inScope || !e.Scoped)).Select(e => e.Type).Distinct();
+            List<(string Type, string Key, string Value, bool Scoped)> entries, List<Node> nodes, bool inScope)
+            => entries
+                .Where(e => e.Key == "null" && (inScope || !e.Scoped)
+                    && !nodes.Any(n => n.Service == e.Type && !n.CanBeTypeArgument))
+                .Select(e => e.Type)
+                .Distinct();
 
         // Every registration of a service, closing any open generic rule that matches it.
         // A rule whose constraints the type arguments break is skipped, and named in unsatisfied.
@@ -530,7 +546,7 @@ public partial class AutoConstructSourceGenerator
             source.AppendLine();
             if (!inScope)
                 source.AppendLine("private interface IResolver<T> { T Get(); }");
-            foreach (var type in Resolvers(entries, inScope))
+            foreach (var type in Resolvers(entries, nodes, inScope))
                 source
                     .AppendLine($"{type} {provider.Name}.IResolver<{type}>.Get()")
                     .AppendLine($"\t=> {visible.First(e => e.Type == type && e.Key == "null").Value};");
