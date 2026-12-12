@@ -2,7 +2,7 @@
 {
     public IDisposable StartBlock()
     {
-        AppendLine("{").IncreaseIndent();
+        AppendLine("{").Indent();
         return new SingleBlockDisposable(this);
     }
 
@@ -19,12 +19,12 @@
         else
             AppendLine(typeDeclaration);
         AppendLine("{");
-        IncreaseIndent();
+        Indent();
         return new SingleBlockDisposable(this);
     }
 
     private readonly struct SingleBlockDisposable(CodeBuilder codeBuilder) : IDisposable
     {
-        public void Dispose() => codeBuilder.DecreaseIndent().AppendLine("}");
+        public void Dispose() => codeBuilder.Outdent().AppendLine("}");
     }
 }

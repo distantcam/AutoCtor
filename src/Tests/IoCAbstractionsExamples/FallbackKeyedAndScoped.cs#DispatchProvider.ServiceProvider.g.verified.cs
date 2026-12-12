@@ -17,12 +17,12 @@ partial class DispatchProvider :
 	DispatchProvider.IResolver<global::System.IServiceProvider>,
 	DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>,
 	DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService>,
-	DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider>,
 	DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService>
 
 {
 	private readonly object _lock = new object();
 	private global::System.Collections.Generic.List<object>? _disposables;
+	private volatile bool _disposed;
 
 	private volatile global::IHandler? _S0;
 	private global::IHandler S0()
@@ -38,13 +38,15 @@ partial class DispatchProvider :
 	{
 		if (key is null)
 		{
+			if (type == typeof(global::IUnitOfWork))
+				return probe ? this : throw ScopedFromRoot(type);
+			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IUnitOfWork>))
+				return probe ? this : throw ScopedFromRoot(type);
 			if (type == typeof(global::System.IServiceProvider))
 				return probe ? this : (object)(this);
 			if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
 				return probe ? this : (object)(this);
 			if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService))
-				return probe ? this : (object)(this);
-			if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider))
 				return probe ? this : (object)(this);
 			if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService))
 				return probe ? this : (object)(this);
@@ -65,18 +67,19 @@ partial class DispatchProvider :
 		=> GetKeyedService(serviceType, null);
 
 	public object? GetKeyedService(global::System.Type serviceType, object? serviceKey)
-		=> Resolve(serviceType, serviceKey, false)
-		?? (serviceKey == null ? Fallback?.GetService(serviceType) : (Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey));
+		=> _disposed ? throw Disposed() : Resolve(serviceType, serviceKey, false)
+		?? (serviceKey == null ? Fallback?.GetService(serviceType) : (Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey))
+		?? EmptyEnumerable(serviceType);
 
 	public object GetRequiredKeyedService(global::System.Type serviceType, object? serviceKey)
 		=> GetKeyedService(serviceType, serviceKey)
 		?? throw new global::System.InvalidOperationException("No service for type '" + serviceType + "' has been registered.");
 
 	public T? GetService<T>()
-		=> this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
+		=> !_disposed && this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
 
 	public T GetRequiredService<T>()
-		=> this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
+		=> !_disposed && this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
 
 	private interface IResolver<T> { T Get(); }
 	global::System.IServiceProvider DispatchProvider.IResolver<global::System.IServiceProvider>.Get()
@@ -85,8 +88,6 @@ partial class DispatchProvider :
 		=> this;
 	global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService>.Get()
 		=> this;
-	global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider>.Get()
-		=> this;
 	global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService>.Get()
 		=> this;
 
@@ -94,13 +95,28 @@ partial class DispatchProvider :
 		=> IsKeyedService(serviceType, null);
 
 	public bool IsKeyedService(global::System.Type serviceType, object? serviceKey)
-		=> Resolve(serviceType, serviceKey, true) != null || (serviceKey == null ? (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)?.IsService(serviceType) == true : (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)?.IsKeyedService(serviceType, serviceKey) == true);
+		=> Resolve(serviceType, serviceKey, true) != null || (serviceKey == null ? (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)?.IsService(serviceType) == true : (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)?.IsKeyedService(serviceType, serviceKey) == true) || IsEnumerable(serviceType);
 
-	public Scope CreateScope() => new Scope(this);
+	public Scope CreateScope() => _disposed ? throw Disposed() : new Scope(this);
 	global::Microsoft.Extensions.DependencyInjection.IServiceScope global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory.CreateScope() => CreateScope();
 
 	private static T Required<T>(object? service)
 		=> service is T t ? t : throw new global::System.InvalidOperationException("No service for type '" + typeof(T) + "' has been registered.");
+
+	private static bool IsEnumerable(global::System.Type type)
+		=> type.IsGenericType && type.GetGenericTypeDefinition() == typeof(global::System.Collections.Generic.IEnumerable<>);
+
+	#if NET5_0_OR_GREATER
+	[global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AotAnalysis", "IL3050", Justification = "An empty array of a reference type is always available. MS DI makes the same call.")]
+	#endif
+	private static object? EmptyEnumerable(global::System.Type type)
+		=> IsEnumerable(type) ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;
+
+	private static global::System.InvalidOperationException ScopedFromRoot(global::System.Type type)
+		=> new global::System.InvalidOperationException("Cannot resolve scoped service '" + type + "' from root provider.");
+
+	private static global::System.ObjectDisposedException Disposed()
+		=> new global::System.ObjectDisposedException(nameof(global::System.IServiceProvider));
 
 	private T Track<T>(T service)
 	{
@@ -114,6 +130,7 @@ partial class DispatchProvider :
 	{
 		lock (_lock)
 		{
+			_disposed = true;
 			var items = _disposables?.ToArray() ?? new object[0];
 			_disposables = null;
 			global::System.Array.Reverse(items);
@@ -146,12 +163,12 @@ partial class DispatchProvider :
 		DispatchProvider.IResolver<global::System.IServiceProvider>,
 		DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>,
 		DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService>,
-		DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider>,
 		DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService>
 	
 	{
 		private readonly object _lock = new object();
 		private global::System.Collections.Generic.List<object>? _disposables;
+		private volatile bool _disposed;
 		private readonly DispatchProvider _root;
 		public Scope(DispatchProvider root) => _root = root;
 		public global::System.IServiceProvider ServiceProvider => this;
@@ -178,13 +195,11 @@ partial class DispatchProvider :
 				if (type == typeof(global::System.IServiceProvider))
 					return probe ? this : (object)(this);
 				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
-					return probe ? this : (object)(this);
+					return probe ? this : (object)(_root);
 				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService))
-					return probe ? this : (object)(this);
-				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider))
-					return probe ? this : (object)(this);
+					return probe ? this : (object)(_root);
 				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService))
-					return probe ? this : (object)(this);
+					return probe ? this : (object)(_root);
 				return null;
 			}
 			if (type == typeof(global::IHandler) && object.Equals(key, "primary"))
@@ -203,18 +218,19 @@ partial class DispatchProvider :
 			=> GetKeyedService(serviceType, null);
 
 		public object? GetKeyedService(global::System.Type serviceType, object? serviceKey)
-			=> Resolve(serviceType, serviceKey, false)
-			?? (serviceKey == null ? Fallback?.GetService(serviceType) : (Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey));
+			=> _disposed ? throw Disposed() : Resolve(serviceType, serviceKey, false)
+			?? (serviceKey == null ? Fallback?.GetService(serviceType) : (Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey))
+			?? EmptyEnumerable(serviceType);
 
 		public object GetRequiredKeyedService(global::System.Type serviceType, object? serviceKey)
 			=> GetKeyedService(serviceType, serviceKey)
 			?? throw new global::System.InvalidOperationException("No service for type '" + serviceType + "' has been registered.");
 
 		public T? GetService<T>()
-			=> this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
+			=> !_disposed && this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
 
 		public T GetRequiredService<T>()
-			=> this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
+			=> !_disposed && this is DispatchProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
 
 		global::IUnitOfWork DispatchProvider.IResolver<global::IUnitOfWork>.Get()
 			=> S1();
@@ -223,25 +239,26 @@ partial class DispatchProvider :
 		global::System.IServiceProvider DispatchProvider.IResolver<global::System.IServiceProvider>.Get()
 			=> this;
 		global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>.Get()
-			=> this;
+			=> _root;
 		global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService>.Get()
-			=> this;
-		global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider>.Get()
-			=> this;
+			=> _root;
 		global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService>.Get()
-			=> this;
+			=> _root;
 
 		public bool IsService(global::System.Type serviceType)
 			=> IsKeyedService(serviceType, null);
 
 		public bool IsKeyedService(global::System.Type serviceType, object? serviceKey)
-			=> Resolve(serviceType, serviceKey, true) != null || (serviceKey == null ? (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)?.IsService(serviceType) == true : (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)?.IsKeyedService(serviceType, serviceKey) == true);
+			=> Resolve(serviceType, serviceKey, true) != null || (serviceKey == null ? (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)?.IsService(serviceType) == true : (Fallback as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService ?? Fallback?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)) as global::Microsoft.Extensions.DependencyInjection.IServiceProviderIsKeyedService)?.IsKeyedService(serviceType, serviceKey) == true) || IsEnumerable(serviceType);
 
-		public Scope CreateScope() => new Scope(_root);
+		public Scope CreateScope() => _disposed ? throw Disposed() : new Scope(_root);
 		global::Microsoft.Extensions.DependencyInjection.IServiceScope global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory.CreateScope() => CreateScope();
 
 		private static T Required<T>(object? service)
 			=> service is T t ? t : throw new global::System.InvalidOperationException("No service for type '" + typeof(T) + "' has been registered.");
+
+		private static global::System.ObjectDisposedException Disposed()
+			=> new global::System.ObjectDisposedException(nameof(global::System.IServiceProvider));
 
 		private T Track<T>(T service)
 		{
@@ -255,6 +272,7 @@ partial class DispatchProvider :
 		{
 			lock (_lock)
 			{
+				_disposed = true;
 				var items = _disposables?.ToArray() ?? new object[0];
 				_disposables = null;
 				global::System.Array.Reverse(items);

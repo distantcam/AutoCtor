@@ -15,11 +15,11 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 var app = builder.Build();
 
 var todosApi = app.MapGroup("/todos");
-todosApi.MapGet("/", (TodoService todoService) => todoService.GetTodos())
+todosApi.MapGet("/", (TodoHandler handler) => handler.Handle())
     .WithName("GetTodos");
 
-todosApi.MapGet("/{id}", Results<Ok<Todo>, NotFound> (int id, TodoService todoService) =>
-    todoService.GetTodos().FirstOrDefault(a => a.Id == id) is { } todo
+todosApi.MapGet("/{id}", Results<Ok<Todo>, NotFound> (int id, TodoHandler handler) =>
+    handler.Handle().FirstOrDefault(a => a.Id == id) is { } todo
         ? TypedResults.Ok(todo)
         : TypedResults.NotFound())
     .WithName("GetTodoById");
@@ -28,15 +28,13 @@ app.Run();
 
 // ----------------------------------------------------------------------------
 
-internal record Todo(int Id, string? Title, DateOnly? DueBy = null, bool IsComplete = false);
-
 [JsonSerializable(typeof(Todo[]))]
 internal partial class AppJsonSerializerContext : JsonSerializerContext;
 
 // ----------------------------------------------------------------------------
 
 [ServiceProvider(Fallback = nameof(_fallback))]
-[Singleton<TodoService>]
+[ScanScoped(service: typeof(IHandler<>), As = ScanAs.Self)]
 internal sealed partial class ExampleServiceProvider(IServiceProvider fallback)
 {
     private readonly IServiceProvider _fallback = fallback;
@@ -54,10 +52,12 @@ internal class ServiceProviderFactory : IServiceProviderFactory<IServiceCollecti
     }
 }
 
+internal record Todo(int Id, string? Title, DateOnly? DueBy = null, bool IsComplete = false);
+
 [AutoConstruct]
-internal partial class TodoService
+internal partial class TodoHandler : IHandler<Todo[]>
 {
-    public Todo[] GetTodos()
+    public Todo[] Handle()
     {
         return new Todo[] {
             new(1, "Walk the dog"),
@@ -67,4 +67,9 @@ internal partial class TodoService
             new(5, "Clean the car", DateOnly.FromDateTime(DateTime.Now.AddDays(2)))
         };
     }
+}
+
+internal interface IHandler<TResponse>
+{
+    TResponse Handle();
 }

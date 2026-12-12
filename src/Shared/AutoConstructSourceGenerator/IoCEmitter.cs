@@ -77,7 +77,10 @@ public partial class AutoConstructSourceGenerator
                 builtIns.Add(DI + "IServiceProviderIsKeyedService");
             }
 
-            var nodes = CreateNodes(context, provider, ctorMaps, duck, builtIns, out var failed);
+            // Like MS DI, the provider implements IKeyedServiceProvider but doesn't offer it as a service.
+            var builtInServices = builtIns.Where(b => b != DI + "IKeyedServiceProvider").ToList();
+
+            var nodes = CreateNodes(context, provider, ctorMaps, duck, builtInServices, out var failed);
 
             foreach (var node in nodes)
                 failed |= !VerifyNodes(context, node);
@@ -119,7 +122,9 @@ public partial class AutoConstructSourceGenerator
                 }
             }
 
-            var entries = singles.Concat(collections).Concat(builtIns.Select(b => (b, "null", "this", false))).ToList();
+            var entries = singles.Concat(collections)
+                .Concat(builtInServices.Select(b => (b, "null", BuiltIn(b), false)))
+                .ToList();
 
             var source = new CodeBuilder()
                 .AppendHeader()
@@ -331,7 +336,7 @@ public partial class AutoConstructSourceGenerator
             }
 
             if (key is null && builtIns.Contains(name))
-                return "this";
+                return BuiltIn(name);
 
             if (provider.Fallback is not null && (key is null || duck.Keyed))
                 return $"Required<{name}>(GetKeyedService(typeof({name}), {key ?? "null"}))";
@@ -405,6 +410,13 @@ public partial class AutoConstructSourceGenerator
         private static string NewArray(string elementType, List<Node> elements)
             => $"new {elementType}[] {{ {string.Join(", ", elements.Select(static n => $"{n.Name}()"))} }}";
 
+        // Like MS DI, these are singletons: every scope hands out the root's. IServiceProvider is the scope itself.
+        private static string BuiltIn(string type)
+            => type is DI + "IServiceScopeFactory" or DI + "IServiceProviderIsService"
+                or DI + "IServiceProviderIsKeyedService"
+                ? "{root}"
+                : "this";
+
         private static void EmitContainer(
             CodeBuilder source,
             ServiceProviderModel provider,
@@ -417,6 +429,7 @@ public partial class AutoConstructSourceGenerator
 
             source.AppendLine("private readonly object _lock = new object();");
             source.AppendLine("private global::System.Collections.Generic.List<object>? _disposables;");
+            source.AppendLine("private volatile bool _disposed;");
             if (inScope)
             {
                 source.AppendLine($"private readonly {provider.Name} _root;");
@@ -452,35 +465,42 @@ public partial class AutoConstructSourceGenerator
                     {
                         source.AppendLine($"var service = _{name};");
                         source.AppendLine("if (service is not null)")
-                            .IncreaseIndent()
+                            .Indent()
                             .AppendLine($"return {cast}service;")
-                            .DecreaseIndent();
+                            .Outdent();
                         source.AppendLine("lock (_lock)")
-                            .IncreaseIndent()
+                            .Indent()
                             .AppendLine($"return {cast}(_{name} ??= {tracked});")
-                            .DecreaseIndent();
+                            .Outdent();
                     }
                 }
             }
             source.AppendLine();
 
-            var visible = entries.Where(e => inScope || !e.Scoped).ToList();
+            var visible = entries
+                .Select(e => (e.Type, e.Key, Value: e.Value.Replace("{root}", root), e.Scoped))
+                .ToList();
+            // The root still reports scoped services to IsService, but resolving one throws, as MS DI does
+            // when it validates scopes.
+            string Return(string value, bool scoped) => inScope || !scoped
+                ? $"return probe ? this : (object)({value});"
+                : "return probe ? this : throw ScopedFromRoot(type);";
             using (source.StartBlock("private object? Resolve(global::System.Type type, object? key, bool probe)"))
             {
                 using (source.StartBlock("if (key is null)"))
                 {
-                    foreach (var (type, _, value, _) in visible.Where(e => e.Key == "null"))
+                    foreach (var (type, _, value, scoped) in visible.Where(e => e.Key == "null"))
                         source.AppendLine($"if (type == typeof({type}))")
-                            .IncreaseIndent()
-                            .AppendLine($"return probe ? this : (object)({value});")
-                            .DecreaseIndent();
+                            .Indent()
+                            .AppendLine(Return(value, scoped))
+                            .Outdent();
                     source.AppendLine("return null;");
                 }
-                foreach (var (type, key, value, _) in visible.Where(e => e.Key != "null"))
+                foreach (var (type, key, value, scoped) in visible.Where(e => e.Key != "null"))
                     source.AppendLine($"if (type == typeof({type}) && object.Equals(key, {key}))")
-                        .IncreaseIndent()
-                        .AppendLine($"return probe ? this : (object)({value});")
-                        .DecreaseIndent();
+                        .Indent()
+                        .AppendLine(Return(value, scoped))
+                        .Outdent();
                 source.AppendLine("return null;");
             }
             source.AppendLine();
@@ -518,30 +538,41 @@ public partial class AutoConstructSourceGenerator
 
             source.AppendLine()
                 .AppendLine("public object? GetService(global::System.Type serviceType)")
-                .AppendLine("\t=> GetKeyedService(serviceType, null);");
+                .Indent()
+                .AppendLine("=> GetKeyedService(serviceType, null);")
+                .Outdent();
 
             source.AppendLine()
                 .AppendLine("public object? GetKeyedService(global::System.Type serviceType, object? serviceKey)")
-                .AppendLine("\t=> Resolve(serviceType, serviceKey, false)")
-                .AppendLine($"\t?? (serviceKey == null ? Fallback?.GetService(serviceType) : {keyedFallback});");
+                .Indent()
+                .AppendLine("=> _disposed ? throw Disposed() : Resolve(serviceType, serviceKey, false)")
+                .AppendLine($"?? (serviceKey == null ? Fallback?.GetService(serviceType) : {keyedFallback})")
+                .AppendLine("?? EmptyEnumerable(serviceType);")
+                .Outdent();
 
             source.AppendLine()
                 .AppendLine(
                     "public object GetRequiredKeyedService(global::System.Type serviceType, object? serviceKey)")
-                .AppendLine("\t=> GetKeyedService(serviceType, serviceKey)")
-                .AppendLine("\t?? throw new global::System.InvalidOperationException("
-                    + "\"No service for type '\" + serviceType + \"' has been registered.\");");
+                .Indent()
+                .AppendLine("=> GetKeyedService(serviceType, serviceKey)")
+                .AppendLine("?? throw new global::System.InvalidOperationException("
+                    + "\"No service for type '\" + serviceType + \"' has been registered.\");")
+                .Outdent();
 
             // Typed lookups: an interface check instead of a chain of type comparisons.
             source.AppendLine()
                 .AppendLine("public T? GetService<T>()")
-                .AppendLine($"\t=> this is {provider.Name}.IResolver<T> resolver ? resolver.Get()"
-                    + " : GetService(typeof(T)) is T service ? service : default;");
+                .Indent()
+                .AppendLine($"=> !_disposed && this is {provider.Name}.IResolver<T> resolver ? resolver.Get()"
+                    + " : GetService(typeof(T)) is T service ? service : default;")
+                .Outdent();
 
             source.AppendLine()
                 .AppendLine("public T GetRequiredService<T>()")
-                .AppendLine($"\t=> this is {provider.Name}.IResolver<T> resolver ? resolver.Get()"
-                    + " : (T)GetRequiredKeyedService(typeof(T), null);");
+                .Indent()
+                .AppendLine($"=> !_disposed && this is {provider.Name}.IResolver<T> resolver ? resolver.Get()"
+                    + " : (T)GetRequiredKeyedService(typeof(T), null);")
+                .Outdent();
 
             source.AppendLine();
             if (!inScope)
@@ -549,34 +580,88 @@ public partial class AutoConstructSourceGenerator
             foreach (var type in Resolvers(entries, nodes, inScope))
                 source
                     .AppendLine($"{type} {provider.Name}.IResolver<{type}>.Get()")
-                    .AppendLine($"\t=> {visible.First(e => e.Type == type && e.Key == "null").Value};");
+                    .Indent()
+                    .AppendLine($"=> {visible.First(e => e.Type == type && e.Key == "null").Value};")
+                    .Outdent();
 
             source.AppendLine()
                 .AppendLine("public bool IsService(global::System.Type serviceType)")
-                .AppendLine("\t=> IsKeyedService(serviceType, null);");
+                .Indent()
+                .AppendLine("=> IsKeyedService(serviceType, null);")
+                .Outdent();
 
             source.AppendLine()
                 .AppendLine($"public bool IsKeyedService(global::System.Type serviceType, object? serviceKey)")
-                .AppendLine($"\t=> Resolve(serviceType, serviceKey, true) != null{fallbackProbe};");
+                .Indent()
+                .AppendLine($"=> Resolve(serviceType, serviceKey, true) != null{fallbackProbe}"
+                    + " || IsEnumerable(serviceType);")
+                .Outdent();
 
             source.AppendLine();
-            source.AppendLine($"public Scope CreateScope() => new Scope({root});");
+            source.AppendLine($"public Scope CreateScope() => _disposed ? throw Disposed() : new Scope({root});");
             if (duck.DI)
                 source.AppendLine($"{DI}IServiceScope {DI}IServiceScopeFactory.CreateScope() => CreateScope();");
 
             source.AppendLine()
                 .AppendLine("private static T Required<T>(object? service)")
-                .AppendLine("\t=> service is T t ? t : throw new global::System.InvalidOperationException("
-                    + "\"No service for type '\" + typeof(T) + \"' has been registered.\");");
+                .Indent()
+                .AppendLine("=> service is T t ? t : throw new global::System.InvalidOperationException("
+                    + "\"No service for type '\" + typeof(T) + \"' has been registered.\");")
+                .Outdent();
+
+            // Like MS DI, any IEnumerable<T> is a service: nothing registered resolves to an empty array.
+            if (!inScope)
+            {
+                source.AppendLine()
+                    .AppendLine("private static bool IsEnumerable(global::System.Type type)")
+                    .Indent()
+                    .AppendLine("=> type.IsGenericType && type.GetGenericTypeDefinition()"
+                        + " == typeof(global::System.Collections.Generic.IEnumerable<>);")
+                    .Outdent();
+                source.AppendLine()
+                    .AppendLine("#if NET5_0_OR_GREATER")
+                    .AppendLine("[global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("
+                        + "\"AotAnalysis\", \"IL3050\", Justification = \"An empty array of a reference type is always "
+                        + "available. MS DI makes the same call.\")]")
+                    .AppendLine("#endif")
+                    .AppendLine("private static object? EmptyEnumerable(global::System.Type type)")
+                    .Indent()
+                    .AppendLine("=> IsEnumerable(type)"
+                        + " ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;")
+                    .Outdent();
+            }
+
+            if (!inScope)
+            {
+                source.AppendLine()
+                    .AppendLine("private static global::System.InvalidOperationException ScopedFromRoot("
+                        + "global::System.Type type)")
+                    .Indent()
+                    .AppendLine("=> new global::System.InvalidOperationException("
+                        + "\"Cannot resolve scoped service '\" + type + \"' from root provider.\");")
+                    .Outdent();
+            }
+
+            // Like MS DI, a disposed provider or scope refuses to resolve.
+            source.AppendLine()
+                .AppendLine("private static global::System.ObjectDisposedException Disposed()")
+                .Indent()
+                .AppendLine("=> new global::System.ObjectDisposedException("
+                    + "nameof(global::System.IServiceProvider));")
+                .Outdent();
 
             source.AppendLine();
             using (source.StartBlock("private T Track<T>(T service)"))
             {
                 var asyncCheck = duck.Async ? " || service is global::System.IAsyncDisposable" : "";
                 source.AppendLine($"if (service is global::System.IDisposable{asyncCheck})");
-                source.AppendLine("\tlock (_lock)");
-                source.AppendLine(
-                    "\t\t(_disposables ??= new global::System.Collections.Generic.List<object>()).Add(service);");
+                source.Indent()
+                    .AppendLine("lock (_lock)")
+                    .Indent()
+                    .AppendLine("(_disposables ??= new global::System.Collections.Generic.List<object>())"
+                        + ".Add(service);")
+                    .Outdent()
+                    .Outdent();
                 source.AppendLine("return service;");
             }
 
@@ -585,6 +670,7 @@ public partial class AutoConstructSourceGenerator
             using (source.StartBlock("private object[] Drain()"))
             using (source.StartBlock("lock (_lock)"))
             {
+                source.AppendLine("_disposed = true;");
                 source.AppendLine("var items = _disposables?.ToArray() ?? new object[0];");
                 source.AppendLine("_disposables = null;");
                 source.AppendLine("global::System.Array.Reverse(items);");
@@ -605,10 +691,14 @@ public partial class AutoConstructSourceGenerator
                 using (source.StartBlock("public async global::System.Threading.Tasks.ValueTask DisposeAsync()"))
                 using (source.StartBlock("foreach (var item in Drain())"))
                 {
-                    source.AppendLine("if (item is global::System.IAsyncDisposable d)");
-                    source.AppendLine("\tawait d.DisposeAsync().ConfigureAwait(false);");
-                    source.AppendLine("else");
-                    source.AppendLine("\t((global::System.IDisposable)item).Dispose();");
+                    source.AppendLine("if (item is global::System.IAsyncDisposable d)")
+                        .Indent()
+                        .AppendLine("await d.DisposeAsync().ConfigureAwait(false);")
+                        .Outdent();
+                    source.AppendLine("else")
+                        .Indent()
+                        .AppendLine("((global::System.IDisposable)item).Dispose();")
+                        .Outdent();
                 }
             }
         }

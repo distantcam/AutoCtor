@@ -19,6 +19,7 @@ partial class DuplicateResolverProvider :
 {
 	private readonly object _lock = new object();
 	private global::System.Collections.Generic.List<object>? _disposables;
+	private volatile bool _disposed;
 
 	private volatile global::IPlugin? _S0;
 	private global::IPlugin S0()
@@ -86,18 +87,19 @@ partial class DuplicateResolverProvider :
 		=> GetKeyedService(serviceType, null);
 
 	public object? GetKeyedService(global::System.Type serviceType, object? serviceKey)
-		=> Resolve(serviceType, serviceKey, false)
-		?? (serviceKey == null ? Fallback?.GetService(serviceType) : null);
+		=> _disposed ? throw Disposed() : Resolve(serviceType, serviceKey, false)
+		?? (serviceKey == null ? Fallback?.GetService(serviceType) : null)
+		?? EmptyEnumerable(serviceType);
 
 	public object GetRequiredKeyedService(global::System.Type serviceType, object? serviceKey)
 		=> GetKeyedService(serviceType, serviceKey)
 		?? throw new global::System.InvalidOperationException("No service for type '" + serviceType + "' has been registered.");
 
 	public T? GetService<T>()
-		=> this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
+		=> !_disposed && this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
 
 	public T GetRequiredService<T>()
-		=> this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
+		=> !_disposed && this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
 
 	private interface IResolver<T> { T Get(); }
 	global::IPlugin DuplicateResolverProvider.IResolver<global::IPlugin>.Get()
@@ -115,12 +117,27 @@ partial class DuplicateResolverProvider :
 		=> IsKeyedService(serviceType, null);
 
 	public bool IsKeyedService(global::System.Type serviceType, object? serviceKey)
-		=> Resolve(serviceType, serviceKey, true) != null;
+		=> Resolve(serviceType, serviceKey, true) != null || IsEnumerable(serviceType);
 
-	public Scope CreateScope() => new Scope(this);
+	public Scope CreateScope() => _disposed ? throw Disposed() : new Scope(this);
 
 	private static T Required<T>(object? service)
 		=> service is T t ? t : throw new global::System.InvalidOperationException("No service for type '" + typeof(T) + "' has been registered.");
+
+	private static bool IsEnumerable(global::System.Type type)
+		=> type.IsGenericType && type.GetGenericTypeDefinition() == typeof(global::System.Collections.Generic.IEnumerable<>);
+
+	#if NET5_0_OR_GREATER
+	[global::System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AotAnalysis", "IL3050", Justification = "An empty array of a reference type is always available. MS DI makes the same call.")]
+	#endif
+	private static object? EmptyEnumerable(global::System.Type type)
+		=> IsEnumerable(type) ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;
+
+	private static global::System.InvalidOperationException ScopedFromRoot(global::System.Type type)
+		=> new global::System.InvalidOperationException("Cannot resolve scoped service '" + type + "' from root provider.");
+
+	private static global::System.ObjectDisposedException Disposed()
+		=> new global::System.ObjectDisposedException(nameof(global::System.IServiceProvider));
 
 	private T Track<T>(T service)
 	{
@@ -134,6 +151,7 @@ partial class DuplicateResolverProvider :
 	{
 		lock (_lock)
 		{
+			_disposed = true;
 			var items = _disposables?.ToArray() ?? new object[0];
 			_disposables = null;
 			global::System.Array.Reverse(items);
@@ -165,6 +183,7 @@ partial class DuplicateResolverProvider :
 	{
 		private readonly object _lock = new object();
 		private global::System.Collections.Generic.List<object>? _disposables;
+		private volatile bool _disposed;
 		private readonly DuplicateResolverProvider _root;
 		public Scope(DuplicateResolverProvider root) => _root = root;
 		public global::System.IServiceProvider ServiceProvider => this;
@@ -203,18 +222,19 @@ partial class DuplicateResolverProvider :
 			=> GetKeyedService(serviceType, null);
 
 		public object? GetKeyedService(global::System.Type serviceType, object? serviceKey)
-			=> Resolve(serviceType, serviceKey, false)
-			?? (serviceKey == null ? Fallback?.GetService(serviceType) : null);
+			=> _disposed ? throw Disposed() : Resolve(serviceType, serviceKey, false)
+			?? (serviceKey == null ? Fallback?.GetService(serviceType) : null)
+			?? EmptyEnumerable(serviceType);
 
 		public object GetRequiredKeyedService(global::System.Type serviceType, object? serviceKey)
 			=> GetKeyedService(serviceType, serviceKey)
 			?? throw new global::System.InvalidOperationException("No service for type '" + serviceType + "' has been registered.");
 
 		public T? GetService<T>()
-			=> this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
+			=> !_disposed && this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : GetService(typeof(T)) is T service ? service : default;
 
 		public T GetRequiredService<T>()
-			=> this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
+			=> !_disposed && this is DuplicateResolverProvider.IResolver<T> resolver ? resolver.Get() : (T)GetRequiredKeyedService(typeof(T), null);
 
 		global::IPlugin DuplicateResolverProvider.IResolver<global::IPlugin>.Get()
 			=> S1();
@@ -231,12 +251,15 @@ partial class DuplicateResolverProvider :
 			=> IsKeyedService(serviceType, null);
 
 		public bool IsKeyedService(global::System.Type serviceType, object? serviceKey)
-			=> Resolve(serviceType, serviceKey, true) != null;
+			=> Resolve(serviceType, serviceKey, true) != null || IsEnumerable(serviceType);
 
-		public Scope CreateScope() => new Scope(_root);
+		public Scope CreateScope() => _disposed ? throw Disposed() : new Scope(_root);
 
 		private static T Required<T>(object? service)
 			=> service is T t ? t : throw new global::System.InvalidOperationException("No service for type '" + typeof(T) + "' has been registered.");
+
+		private static global::System.ObjectDisposedException Disposed()
+			=> new global::System.ObjectDisposedException(nameof(global::System.IServiceProvider));
 
 		private T Track<T>(T service)
 		{
@@ -250,6 +273,7 @@ partial class DuplicateResolverProvider :
 		{
 			lock (_lock)
 			{
+				_disposed = true;
 				var items = _disposables?.ToArray() ?? new object[0];
 				_disposables = null;
 				global::System.Array.Reverse(items);

@@ -13,7 +13,7 @@ internal partial class CodeBuilder
         {
             AppendLine($"namespace {typeModel.Namespace!}");
             AppendLine("{");
-            IncreaseIndent();
+            Indent();
         }
 
         for (var i = 0; i < typeModel.TypeDeclarations.Count; i++)
@@ -23,7 +23,7 @@ internal partial class CodeBuilder
             else
                 AppendLine(typeModel.TypeDeclarations[i]);
             AppendLine("{");
-            IncreaseIndent();
+            Indent();
         }
 
         return new CloseBlockDisposable(this, typeModel.TypeDeclarations.Count + (hasNamespace ? 1 : 0));
@@ -35,7 +35,7 @@ internal partial class CodeBuilder
         {
             for (var i = 0; i < count; i++)
             {
-                codeBuilder.DecreaseIndent();
+                codeBuilder.Outdent();
                 codeBuilder.AppendLine("}");
             }
         }

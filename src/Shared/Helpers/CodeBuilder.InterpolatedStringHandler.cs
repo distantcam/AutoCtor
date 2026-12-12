@@ -48,7 +48,7 @@ internal partial class CodeBuilder
         }
 
         AppendLine();
-        IncreaseIndent();
+        Indent();
         var comma = false;
         foreach (var item in items)
         {
@@ -58,7 +58,7 @@ internal partial class CodeBuilder
             AppendIndent().Append(item);
         }
         AppendLine();
-        DecreaseIndent();
+        Outdent();
         AppendIndent();
     }
 
