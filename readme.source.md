@@ -245,6 +245,12 @@ snippet: ServiceProviderFallback.cs#FallbackContainer.ServiceProvider.g.verified
 
 </details>
 
+The fallback isn't disposed with the container, because whoever created it may still be using it. If nothing else will dispose it, pass it to the generated `Track` method and the container disposes it, after the services it created itself.
+
+snippet: ServiceProviderOwnedFallback
+
+`Track` is an instance method, so call it from a constructor body; a field initializer or primary constructor can't use it.
+
 ### Modules
 
 `[Import<TModule>]` (or `[Import(typeof(TModule))]`) adds all the registrations from another type. Modules just act as markers so no code is generated for them.

@@ -141,6 +141,8 @@ internal sealed partial class ConcreteFallbackContainer(ServiceProvider host)
 }
 
 // The pattern WebApiExample uses to own its fallback.
+#region ServiceProviderOwnedFallback
+
 [ServiceProvider(Fallback = nameof(_host))]
 [Singleton<ISingleton, Singleton>]
 internal sealed partial class OwningFallbackContainer
@@ -149,3 +151,5 @@ internal sealed partial class OwningFallbackContainer
 
     public OwningFallbackContainer(IServiceProvider host) => _host = Track(host);
 }
+
+#endregion

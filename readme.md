@@ -2249,6 +2249,25 @@ partial class FallbackContainer :
 
 </details>
 
+The fallback isn't disposed with the container, because whoever created it may still be using it. If nothing else will dispose it, pass it to the generated `Track` method and the container disposes it, after the services it created itself.
+
+<!-- snippet: ServiceProviderOwnedFallback -->
+<a id='snippet-ServiceProviderOwnedFallback'></a>
+```cs
+[ServiceProvider(Fallback = nameof(_host))]
+[Singleton<ISingleton, Singleton>]
+internal sealed partial class OwningFallbackContainer
+{
+    private readonly IServiceProvider _host;
+
+    public OwningFallbackContainer(IServiceProvider host) => _host = Track(host);
+}
+```
+<sup><a href='/src/BehaviourTests/FallbackTests.cs#L144-L155' title='Snippet source file'>snippet source</a> | <a href='#snippet-ServiceProviderOwnedFallback' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+`Track` is an instance method, so call it from a constructor body; a field initializer or primary constructor can't use it.
+
 ### Modules
 
 `[Import<TModule>]` (or `[Import(typeof(TModule))]`) adds all the registrations from another type. Modules just act as markers so no code is generated for them.
