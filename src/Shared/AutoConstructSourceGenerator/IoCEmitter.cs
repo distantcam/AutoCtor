@@ -102,7 +102,7 @@ public partial class AutoConstructSourceGenerator
                 collections.Add((
                     $"global::System.Collections.Generic.IEnumerable<{group.Key.Service}>",
                     group.Key.Key ?? "null",
-                    NewArray(group.Key.Service, ordered),
+                    Collection(provider, duck, group.Key.Service, group.Key.Key, ordered),
                     ordered.Any(n => n.Scoped)));
             }
 
@@ -117,7 +117,7 @@ public partial class AutoConstructSourceGenerator
                     collections.Add((
                         $"global::System.Collections.Generic.IEnumerable<{group.Key}>",
                         DI + "KeyedService.AnyKey",
-                        NewArray(group.Key, ordered),
+                        Collection(provider, duck, group.Key, DI + "KeyedService.AnyKey", ordered),
                         ordered.Any(n => n.Scoped)));
                 }
             }
@@ -332,7 +332,8 @@ public partial class AutoConstructSourceGenerator
             {
                 var elements = Find(provider, nodes, enumerable.TypeArguments[0], key, out _);
                 node.Dependencies.AddRange(elements);
-                return NewArray(enumerable.TypeArguments[0].ToDisplayString(FullyQualifiedFormat), elements);
+                return Collection(
+                    provider, duck, enumerable.TypeArguments[0].ToDisplayString(FullyQualifiedFormat), key, elements);
             }
 
             if (key is null && builtIns.Contains(name))
@@ -407,8 +408,20 @@ public partial class AutoConstructSourceGenerator
                 .All(ok => ok);
         }
 
-        private static string NewArray(string elementType, List<Node> elements)
-            => $"new {elementType}[] {{ {string.Join(", ", elements.Select(static n => $"{n.Name}()"))} }}";
+        // Every registration of a service, after any the fallback has.
+        private static string Collection(
+            ServiceProviderModel provider, DuckTypes duck, string elementType, string? key, List<Node> elements)
+        {
+            var array = $"new {elementType}[] {{ {string.Join(", ", elements.Select(static n => $"{n.Name}()"))} }}";
+            if (provider.Fallback is null || (key is not null && !duck.Keyed))
+                return array;
+
+            var type = $"typeof(global::System.Collections.Generic.IEnumerable<{elementType}>)";
+            var inherited = key is null
+                ? $"Fallback?.GetService({type})"
+                : $"(Fallback as {DI}IKeyedServiceProvider)?.GetKeyedService({type}, {key})";
+            return $"Concat<{elementType}>({inherited}, {array})";
+        }
 
         // Like MS DI, these are singletons: every scope hands out the root's. IServiceProvider is the scope itself.
         private static string BuiltIn(string type)
@@ -510,10 +523,21 @@ public partial class AutoConstructSourceGenerator
             if (inScope && duck.DI && provider.Fallback is not null)
             {
                 source.AppendLine("private global::System.IServiceProvider? _fallback;");
+                // MS DI's ServiceProvider doesn't implement IServiceScopeFactory itself, it registers it as a service.
                 source.AppendLine(
                     "private global::System.IServiceProvider? Fallback { get { lock (_lock) return _fallback ??= "
-                    + $"{fallback} is {DI}IServiceScopeFactory f"
-                    + $" ? Track(f.CreateScope()).ServiceProvider : {fallback}; }} }}");
+                    + $"OpenScope({fallback}); }} }}");
+                source.AppendLine(
+                    "private global::System.IServiceProvider? OpenScope(global::System.IServiceProvider? provider)")
+                    .Indent()
+                    .AppendLine($"=> (provider as {DI}IServiceScopeFactory")
+                    .AppendLine($"?? provider?.GetService(typeof({DI}IServiceScopeFactory))")
+                    .AppendLine($"as {DI}IServiceScopeFactory) is {{ }} factory")
+                    .Indent()
+                    .AppendLine("? Track(factory.CreateScope()).ServiceProvider")
+                    .AppendLine(": provider;")
+                    .Outdent()
+                    .Outdent();
             }
             else
             {
@@ -629,6 +653,21 @@ public partial class AutoConstructSourceGenerator
                     .AppendLine("=> IsEnumerable(type)"
                         + " ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;")
                     .Outdent();
+            }
+
+            if (!inScope && provider.Fallback is not null)
+            {
+                source.AppendLine();
+                using (source.StartBlock("private static T[] Concat<T>(object? fallback, T[] services)"))
+                {
+                    source.AppendLine("if (!(fallback is global::System.Collections.Generic.IEnumerable<T> inherited))")
+                        .Indent()
+                        .AppendLine("return services;")
+                        .Outdent();
+                    source.AppendLine("var all = new global::System.Collections.Generic.List<T>(inherited);");
+                    source.AppendLine("all.AddRange(services);");
+                    source.AppendLine("return all.ToArray();");
+                }
             }
 
             if (!inScope)

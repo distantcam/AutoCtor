@@ -1927,6 +1927,8 @@ partial class HostContainer :
 
 `Fallback` on `[ServiceProvider]` names a member to use when there is no registration for that service.
 
+An `IEnumerable<T>` has the registrations of both, the fallback's first.
+
 <!-- snippet: ServiceProviderFallback -->
 <a id='snippet-ServiceProviderFallback'></a>
 ```cs
@@ -1992,7 +1994,7 @@ partial class FallbackContainer :
 			if (type == typeof(global::IGreeter))
 				return probe ? this : (object)(S0());
 			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>))
-				return probe ? this : (object)(new global::IGreeter[] { S0() });
+				return probe ? this : (object)(Concat<global::IGreeter>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>)), new global::IGreeter[] { S0() }));
 			if (type == typeof(global::System.IServiceProvider))
 				return probe ? this : (object)(this);
 			if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
@@ -2030,7 +2032,7 @@ partial class FallbackContainer :
 	global::IGreeter FallbackContainer.IResolver<global::IGreeter>.Get()
 		=> S0();
 	global::System.Collections.Generic.IEnumerable<global::IGreeter> FallbackContainer.IResolver<global::System.Collections.Generic.IEnumerable<global::IGreeter>>.Get()
-		=> new global::IGreeter[] { S0() };
+		=> Concat<global::IGreeter>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>)), new global::IGreeter[] { S0() });
 	global::System.IServiceProvider FallbackContainer.IResolver<global::System.IServiceProvider>.Get()
 		=> this;
 	global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory FallbackContainer.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>.Get()
@@ -2060,6 +2062,15 @@ partial class FallbackContainer :
 	#endif
 	private static object? EmptyEnumerable(global::System.Type type)
 		=> IsEnumerable(type) ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;
+
+	private static T[] Concat<T>(object? fallback, T[] services)
+	{
+		if (!(fallback is global::System.Collections.Generic.IEnumerable<T> inherited))
+			return services;
+		var all = new global::System.Collections.Generic.List<T>(inherited);
+		all.AddRange(services);
+		return all.ToArray();
+	}
 
 	private static global::System.InvalidOperationException ScopedFromRoot(global::System.Type type)
 		=> new global::System.InvalidOperationException("Cannot resolve scoped service '" + type + "' from root provider.");
@@ -2131,7 +2142,7 @@ partial class FallbackContainer :
 				if (type == typeof(global::IGreeter))
 					return probe ? this : (object)(S0());
 				if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>))
-					return probe ? this : (object)(new global::IGreeter[] { S0() });
+					return probe ? this : (object)(Concat<global::IGreeter>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>)), new global::IGreeter[] { S0() }));
 				if (type == typeof(global::System.IServiceProvider))
 					return probe ? this : (object)(this);
 				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
@@ -2146,7 +2157,13 @@ partial class FallbackContainer :
 		}
 
 		private global::System.IServiceProvider? _fallback;
-		private global::System.IServiceProvider? Fallback { get { lock (_lock) return _fallback ??= _root._host is global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory f ? Track(f.CreateScope()).ServiceProvider : _root._host; } }
+		private global::System.IServiceProvider? Fallback { get { lock (_lock) return _fallback ??= OpenScope(_root._host); } }
+		private global::System.IServiceProvider? OpenScope(global::System.IServiceProvider? provider)
+			=> (provider as global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory
+			?? provider?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
+			as global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory) is { } factory
+				? Track(factory.CreateScope()).ServiceProvider
+				: provider;
 
 		public object? GetService(global::System.Type serviceType)
 			=> GetKeyedService(serviceType, null);
@@ -2169,7 +2186,7 @@ partial class FallbackContainer :
 		global::IGreeter FallbackContainer.IResolver<global::IGreeter>.Get()
 			=> S0();
 		global::System.Collections.Generic.IEnumerable<global::IGreeter> FallbackContainer.IResolver<global::System.Collections.Generic.IEnumerable<global::IGreeter>>.Get()
-			=> new global::IGreeter[] { S0() };
+			=> Concat<global::IGreeter>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IGreeter>)), new global::IGreeter[] { S0() });
 		global::System.IServiceProvider FallbackContainer.IResolver<global::System.IServiceProvider>.Get()
 			=> this;
 		global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory FallbackContainer.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>.Get()
@@ -2227,7 +2244,7 @@ partial class FallbackContainer :
 	}
 }
 ```
-<sup><a href='/src/Tests/ReadmeExamples/ServiceProviderFallback.cs%23FallbackContainer.ServiceProvider.g.verified.cs#L1-L279' title='Snippet source file'>snippet source</a> | <a href='#snippet-ServiceProviderFallback.cs#FallbackContainer.ServiceProvider.g.verified.cs' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/src/Tests/ReadmeExamples/ServiceProviderFallback.cs%23FallbackContainer.ServiceProvider.g.verified.cs#L1-L294' title='Snippet source file'>snippet source</a> | <a href='#snippet-ServiceProviderFallback.cs#FallbackContainer.ServiceProvider.g.verified.cs' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 </details>

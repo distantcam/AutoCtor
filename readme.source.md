@@ -235,6 +235,8 @@ snippet: ServiceProviderFactory.cs#HostContainer.ServiceProvider.g.verified.cs
 
 `Fallback` on `[ServiceProvider]` names a member to use when there is no registration for that service.
 
+An `IEnumerable<T>` has the registrations of both, the fallback's first.
+
 snippet: ServiceProviderFallback
 
 <details><summary>What gets generated</summary>

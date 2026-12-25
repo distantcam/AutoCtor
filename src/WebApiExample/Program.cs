@@ -35,9 +35,12 @@ internal partial class AppJsonSerializerContext : JsonSerializerContext;
 
 [ServiceProvider(Fallback = nameof(_fallback))]
 [ScanScoped(service: typeof(IHandler<>), As = ScanAs.Self)]
-internal sealed partial class ExampleServiceProvider(IServiceProvider fallback)
+internal sealed partial class ExampleServiceProvider
 {
-    private readonly IServiceProvider _fallback = fallback;
+    private readonly IServiceProvider _fallback;
+
+    // The host only disposes this provider, so track the fallback to have it disposed too.
+    public ExampleServiceProvider(IServiceProvider fallback) => _fallback = Track(fallback);
 }
 
 internal class ServiceProviderFactory : IServiceProviderFactory<IServiceCollection>

@@ -55,9 +55,9 @@ partial class DispatchProvider :
 		if (type == typeof(global::IHandler) && object.Equals(key, "primary"))
 			return probe ? this : (object)(S0());
 		if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>) && object.Equals(key, "primary"))
-			return probe ? this : (object)(new global::IHandler[] { S0() });
+			return probe ? this : (object)(Concat<global::IHandler>((Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>), "primary"), new global::IHandler[] { S0() }));
 		if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>) && object.Equals(key, global::Microsoft.Extensions.DependencyInjection.KeyedService.AnyKey))
-			return probe ? this : (object)(new global::IHandler[] { S0() });
+			return probe ? this : (object)(Concat<global::IHandler>((Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>), global::Microsoft.Extensions.DependencyInjection.KeyedService.AnyKey), new global::IHandler[] { S0() }));
 		return null;
 	}
 
@@ -111,6 +111,15 @@ partial class DispatchProvider :
 	#endif
 	private static object? EmptyEnumerable(global::System.Type type)
 		=> IsEnumerable(type) ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;
+
+	private static T[] Concat<T>(object? fallback, T[] services)
+	{
+		if (!(fallback is global::System.Collections.Generic.IEnumerable<T> inherited))
+			return services;
+		var all = new global::System.Collections.Generic.List<T>(inherited);
+		all.AddRange(services);
+		return all.ToArray();
+	}
 
 	private static global::System.InvalidOperationException ScopedFromRoot(global::System.Type type)
 		=> new global::System.InvalidOperationException("Cannot resolve scoped service '" + type + "' from root provider.");
@@ -191,7 +200,7 @@ partial class DispatchProvider :
 				if (type == typeof(global::IUnitOfWork))
 					return probe ? this : (object)(S1());
 				if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IUnitOfWork>))
-					return probe ? this : (object)(new global::IUnitOfWork[] { S1() });
+					return probe ? this : (object)(Concat<global::IUnitOfWork>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IUnitOfWork>)), new global::IUnitOfWork[] { S1() }));
 				if (type == typeof(global::System.IServiceProvider))
 					return probe ? this : (object)(this);
 				if (type == typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
@@ -205,14 +214,20 @@ partial class DispatchProvider :
 			if (type == typeof(global::IHandler) && object.Equals(key, "primary"))
 				return probe ? this : (object)(S0());
 			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>) && object.Equals(key, "primary"))
-				return probe ? this : (object)(new global::IHandler[] { S0() });
+				return probe ? this : (object)(Concat<global::IHandler>((Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>), "primary"), new global::IHandler[] { S0() }));
 			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>) && object.Equals(key, global::Microsoft.Extensions.DependencyInjection.KeyedService.AnyKey))
-				return probe ? this : (object)(new global::IHandler[] { S0() });
+				return probe ? this : (object)(Concat<global::IHandler>((Fallback as global::Microsoft.Extensions.DependencyInjection.IKeyedServiceProvider)?.GetKeyedService(typeof(global::System.Collections.Generic.IEnumerable<global::IHandler>), global::Microsoft.Extensions.DependencyInjection.KeyedService.AnyKey), new global::IHandler[] { S0() }));
 			return null;
 		}
 
 		private global::System.IServiceProvider? _fallback;
-		private global::System.IServiceProvider? Fallback { get { lock (_lock) return _fallback ??= _root.Host is global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory f ? Track(f.CreateScope()).ServiceProvider : _root.Host; } }
+		private global::System.IServiceProvider? Fallback { get { lock (_lock) return _fallback ??= OpenScope(_root.Host); } }
+		private global::System.IServiceProvider? OpenScope(global::System.IServiceProvider? provider)
+			=> (provider as global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory
+			?? provider?.GetService(typeof(global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory))
+			as global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory) is { } factory
+				? Track(factory.CreateScope()).ServiceProvider
+				: provider;
 
 		public object? GetService(global::System.Type serviceType)
 			=> GetKeyedService(serviceType, null);
@@ -235,7 +250,7 @@ partial class DispatchProvider :
 		global::IUnitOfWork DispatchProvider.IResolver<global::IUnitOfWork>.Get()
 			=> S1();
 		global::System.Collections.Generic.IEnumerable<global::IUnitOfWork> DispatchProvider.IResolver<global::System.Collections.Generic.IEnumerable<global::IUnitOfWork>>.Get()
-			=> new global::IUnitOfWork[] { S1() };
+			=> Concat<global::IUnitOfWork>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IUnitOfWork>)), new global::IUnitOfWork[] { S1() });
 		global::System.IServiceProvider DispatchProvider.IResolver<global::System.IServiceProvider>.Get()
 			=> this;
 		global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory DispatchProvider.IResolver<global::Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>.Get()

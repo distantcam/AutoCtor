@@ -37,7 +37,7 @@ partial class HostedProvider :
 		if (service is not null)
 			return service;
 		lock (_lock)
-			return (_S1 ??= new global::Ledger(new global::IAudit[] {  }));
+			return (_S1 ??= new global::Ledger(Concat<global::IAudit>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IAudit>)), new global::IAudit[] {  })));
 	}
 
 	private object? Resolve(global::System.Type type, object? key, bool probe)
@@ -49,9 +49,9 @@ partial class HostedProvider :
 			if (type == typeof(global::ILedger))
 				return probe ? this : (object)(S1());
 			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IClock>))
-				return probe ? this : (object)(new global::IClock[] { S0() });
+				return probe ? this : (object)(Concat<global::IClock>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IClock>)), new global::IClock[] { S0() }));
 			if (type == typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>))
-				return probe ? this : (object)(new global::ILedger[] { S1() });
+				return probe ? this : (object)(Concat<global::ILedger>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>)), new global::ILedger[] { S1() }));
 			if (type == typeof(global::System.IServiceProvider))
 				return probe ? this : (object)(this);
 			return null;
@@ -85,9 +85,9 @@ partial class HostedProvider :
 	global::ILedger HostedProvider.IResolver<global::ILedger>.Get()
 		=> S1();
 	global::System.Collections.Generic.IEnumerable<global::IClock> HostedProvider.IResolver<global::System.Collections.Generic.IEnumerable<global::IClock>>.Get()
-		=> new global::IClock[] { S0() };
+		=> Concat<global::IClock>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IClock>)), new global::IClock[] { S0() });
 	global::System.Collections.Generic.IEnumerable<global::ILedger> HostedProvider.IResolver<global::System.Collections.Generic.IEnumerable<global::ILedger>>.Get()
-		=> new global::ILedger[] { S1() };
+		=> Concat<global::ILedger>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>)), new global::ILedger[] { S1() });
 	global::System.IServiceProvider HostedProvider.IResolver<global::System.IServiceProvider>.Get()
 		=> this;
 
@@ -110,6 +110,15 @@ partial class HostedProvider :
 	#endif
 	private static object? EmptyEnumerable(global::System.Type type)
 		=> IsEnumerable(type) ? global::System.Array.CreateInstance(type.GetGenericArguments()[0], 0) : null;
+
+	private static T[] Concat<T>(object? fallback, T[] services)
+	{
+		if (!(fallback is global::System.Collections.Generic.IEnumerable<T> inherited))
+			return services;
+		var all = new global::System.Collections.Generic.List<T>(inherited);
+		all.AddRange(services);
+		return all.ToArray();
+	}
 
 	private static global::System.InvalidOperationException ScopedFromRoot(global::System.Type type)
 		=> new global::System.InvalidOperationException("Cannot resolve scoped service '" + type + "' from root provider.");
@@ -178,9 +187,9 @@ partial class HostedProvider :
 				if (type == typeof(global::ILedger))
 					return probe ? this : (object)(S1());
 				if (type == typeof(global::System.Collections.Generic.IEnumerable<global::IClock>))
-					return probe ? this : (object)(new global::IClock[] { S0() });
+					return probe ? this : (object)(Concat<global::IClock>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IClock>)), new global::IClock[] { S0() }));
 				if (type == typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>))
-					return probe ? this : (object)(new global::ILedger[] { S1() });
+					return probe ? this : (object)(Concat<global::ILedger>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>)), new global::ILedger[] { S1() }));
 				if (type == typeof(global::System.IServiceProvider))
 					return probe ? this : (object)(this);
 				return null;
@@ -213,9 +222,9 @@ partial class HostedProvider :
 		global::ILedger HostedProvider.IResolver<global::ILedger>.Get()
 			=> S1();
 		global::System.Collections.Generic.IEnumerable<global::IClock> HostedProvider.IResolver<global::System.Collections.Generic.IEnumerable<global::IClock>>.Get()
-			=> new global::IClock[] { S0() };
+			=> Concat<global::IClock>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::IClock>)), new global::IClock[] { S0() });
 		global::System.Collections.Generic.IEnumerable<global::ILedger> HostedProvider.IResolver<global::System.Collections.Generic.IEnumerable<global::ILedger>>.Get()
-			=> new global::ILedger[] { S1() };
+			=> Concat<global::ILedger>(Fallback?.GetService(typeof(global::System.Collections.Generic.IEnumerable<global::ILedger>)), new global::ILedger[] { S1() });
 		global::System.IServiceProvider HostedProvider.IResolver<global::System.IServiceProvider>.Get()
 			=> this;
 
